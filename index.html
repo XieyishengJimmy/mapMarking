@@ -841,31 +841,25 @@ function showSearchResults(pois) {
     if (mk) { mk.setMap(map); candidateMarkers.push(mk); }
   });
 
-  const positions = searchCandidates
-    .map(p => extractLngLat(p.location))
-    .filter(Boolean)
-    .map(loc => new AMap.LngLat(loc[0], loc[1]));
-  if (positions.length) {
-    map.setFitView(positions);
+  renderSearchResults();
+  document.getElementById('search-results-card').style.display = 'flex';
+
+  if (searchCandidates.length > 0) {
+    // 自动选中第一个候选点并让地图聚焦过去
+    selectCandidate(0);
+    showToast(`找到 ${searchCandidates.length} 个候选地点，已定位第一个`);
   } else {
     showToast('搜索结果缺少坐标信息');
   }
-
-  renderSearchResults();
-  document.getElementById('search-results-card').style.display = 'flex';
-  showToast(`找到 ${searchCandidates.length} 个候选地点，点选加入标记`);
 }
 
 function createCandidateMarker(poi, index) {
   const loc = extractLngLat(poi.location);
   if (!loc) return null;
-  const el = document.createElement('div');
-  el.className = 'candidate-marker';
-  el.textContent = index + 1;
+  // 候选点用高德默认的蓝色倒水滴样式（不带数字），与正式标记点的编号圆点区分开
   const marker = new AMap.Marker({
     position: new AMap.LngLat(loc[0], loc[1]),
-    content: el,
-    offset: new AMap.Pixel(-14, -14),
+    animation: 'AMAP_ANIMATION_DROP',
     zIndex: 200 + index,
     title: (poi.name || '候选点') + '（点击选择）',
   });
@@ -890,16 +884,11 @@ function selectCandidate(index) {
 function highlightCandidate(index) {
   candidateMarkers.forEach((mk, i) => {
     if (!mk) return;
-    const el = mk.getContent && mk.getContent();
-    if (!el) return;
     if (i === index) {
-      el.style.transform = 'scale(1.35)';
-      el.style.boxShadow = '0 0 0 3px rgba(250,140,22,0.6), 0 2px 8px rgba(0,0,0,0.4)';
-      el.style.zIndex = '999';
+      try { mk.setAnimation('AMAP_ANIMATION_DROP'); } catch(e) {}
+      mk.setOptions({ zIndex: 999 });
     } else {
-      el.style.transform = 'scale(1)';
-      el.style.boxShadow = '0 2px 8px rgba(0,0,0,0.35)';
-      el.style.zIndex = 'auto';
+      mk.setOptions({ zIndex: 200 + i });
     }
   });
 }
@@ -1839,20 +1828,6 @@ bootstrap();
     display: flex !important; align-items: center !important; justify-content: center !important;
     font-size: 13px !important; font-weight: 700 !important;
     box-shadow: 0 2px 8px rgba(0,0,0,0.3) !important;
-    cursor: pointer !important;
-    border: 2px solid #fff !important;
-    transition: transform .15s, box-shadow .15s !important;
-    font-family: -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif !important;
-    user-select: none !important;
-  }
-  .candidate-marker {
-    width: 28px !important; height: 28px !important;
-    border-radius: 50% !important;
-    background: #fa8c16 !important;
-    color: #fff !important;
-    display: flex !important; align-items: center !important; justify-content: center !important;
-    font-size: 13px !important; font-weight: 700 !important;
-    box-shadow: 0 2px 8px rgba(0,0,0,0.35) !important;
     cursor: pointer !important;
     border: 2px solid #fff !important;
     transition: transform .15s, box-shadow .15s !important;
