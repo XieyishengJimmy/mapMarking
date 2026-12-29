@@ -769,7 +769,7 @@ function initSearch() {
   });
 
   // 回车 / 点击「搜索」按钮：关键词搜索，展示多个候选点供选择
-  searchPlaceSearch = new AMap.PlaceSearch({ pageSize: 10, city: '全国' });
+  searchPlaceSearch = new AMap.PlaceSearch({ pageSize: 20, city: '全国' });
   $searchInput.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter') return;
     e.preventDefault();
@@ -826,15 +826,44 @@ function performSearch() {
   searchPlaceSearch.search(kw, (status, result) => {
     if (status === 'complete' && result.poiList && result.poiList.pois && result.poiList.pois.length > 0) {
       showSearchResults(result.poiList.pois);
+      return;
+    }
+    // 关键词搜索无结果：降级用输入联想兜底，尽量多找回一些地点
+    fallbackSearchWithTips(kw, result);
+  });
+}
+
+function fallbackSearchWithTips(kw, placeResult) {
+  const keywordList = (placeResult && placeResult.keywordList) || [];
+  searchAutoComplete.search(kw, (tipStatus, tipResult) => {
+    const tips = (tipStatus === 'complete' && tipResult && tipResult.tips) ? tipResult.tips : [];
+    const pois = tips
+      .filter(t => t.location)
+      .map(t => ({
+        name: t.name || '',
+        address: t.district || t.address || '',
+        location: t.location,
+        type: '',
+        tel: '',
+      }));
+
+    if (pois.length > 0) {
+      showSearchResults(pois, '来自联想结果');
+      return;
+    }
+
+    // 联想也没有结果：给出建议关键词
+    if (keywordList.length > 0) {
+      showToast('未找到相关地点，试试：' + keywordList.slice(0, 3).join('、'));
     } else {
-      showToast('未找到相关地点');
+      showToast('未找到相关地点，换个关键词试试');
     }
   });
 }
 
-function showSearchResults(pois) {
+function showSearchResults(pois, note) {
   clearSearchCandidates();
-  searchCandidates = pois.slice(0, 10);
+  searchCandidates = pois.slice(0, 20);
 
   searchCandidates.forEach((poi, i) => {
     const mk = createCandidateMarker(poi, i);
@@ -847,7 +876,7 @@ function showSearchResults(pois) {
   if (searchCandidates.length > 0) {
     // 自动选中第一个候选点并让地图聚焦过去
     selectCandidate(0);
-    showToast(`找到 ${searchCandidates.length} 个候选地点，已定位第一个`);
+    showToast(`找到 ${searchCandidates.length} 个候选地点，已定位第一个` + (note ? '（' + note + '）' : ''));
   } else {
     showToast('搜索结果缺少坐标信息');
   }
