@@ -225,6 +225,12 @@
     white-space: nowrap; display: none;
   }
   #btn-add-search.show { display: block; }
+  #btn-search {
+    padding: 0 12px; border: 1.5px solid var(--border); border-radius: 7px; cursor: pointer;
+    background: var(--bg); color: var(--text); font-size: 13px; font-weight: 500;
+    white-space: nowrap; transition: all .15s;
+  }
+  #btn-search:hover { border-color: var(--primary); color: var(--primary); }
 
   /* ---- 模式切换 ---- */
   #mode-switch {
@@ -268,6 +274,50 @@
     background: var(--primary); color: #fff; font-size: 14px; font-weight: 500;
   }
   #poi-add-marker:hover { background: var(--primary-hover); }
+
+  /* ---- 搜索结果（候选点） ---- */
+  #search-results-card {
+    position: fixed; right: 16px; top: 16px; width: 300px; max-width: calc(100vw - 32px);
+    max-height: calc(100vh - 32px);
+    background: var(--panel-bg); border-radius: 12px; box-shadow: var(--shadow);
+    backdrop-filter: blur(16px); z-index: 300; display: none; flex-direction: column; overflow: hidden;
+  }
+  .sr-header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 16px 10px; border-bottom: 1px solid var(--border);
+  }
+  .sr-header h3 { font-size: 15px; font-weight: 600; color: var(--text); margin: 0; }
+  .sr-header .sr-count { font-size: 12px; color: var(--text-secondary); font-weight: 400; }
+  #sr-close {
+    width: 28px; height: 28px; border: none; border-radius: 50%; cursor: pointer;
+    background: transparent; color: var(--text-secondary); font-size: 18px;
+    display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+  }
+  #sr-close:hover { background: var(--border); color: var(--text); }
+  #sr-list { overflow-y: auto; padding: 6px; }
+  #sr-list::-webkit-scrollbar { width: 5px; }
+  #sr-list::-webkit-scrollbar-thumb { background: #ccc; border-radius: 3px; }
+  .candidate-item {
+    display: flex; align-items: center; gap: 10px; padding: 10px;
+    border-radius: 8px; cursor: pointer; transition: background .15s;
+  }
+  .candidate-item:hover { background: rgba(250,140,22,0.10); }
+  .candidate-item.active { background: rgba(250,140,22,0.18); }
+  .candidate-num {
+    width: 26px; height: 26px; border-radius: 50%;
+    background: #fa8c16; color: #fff; display: flex; align-items: center; justify-content: center;
+    font-size: 13px; font-weight: 600; flex-shrink: 0;
+  }
+  .candidate-info { flex: 1; min-width: 0; }
+  .candidate-name { font-size: 13px; color: var(--text); font-weight: 500; white-space: normal; word-break: break-word; line-height: 1.4; }
+  .candidate-addr { font-size: 11px; color: var(--text-secondary); white-space: normal; word-break: break-word; line-height: 1.4; margin-top: 2px; }
+  .candidate-add {
+    width: 28px; height: 28px; border: none; border-radius: 50%; cursor: pointer;
+    background: var(--primary); color: #fff; font-size: 18px; line-height: 1;
+    display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+    transition: background .15s;
+  }
+  .candidate-add:hover { background: var(--primary-hover); }
 
   #marker-list-wrap {
     flex:1; overflow-y:auto; padding:8px 12px;
@@ -344,6 +394,7 @@
     #panel.hidden { transform:translateY(calc(52vh - 40px)); }
     #panel-toggle { display:flex; }
     #poi-card { left:12px; top:12px; width:calc(100vw - 24px); }
+    #search-results-card { left:12px; top:12px; right:12px; width:auto; max-height:45vh; }
   }
 </style>
 </head>
@@ -442,6 +493,15 @@
   </div>
 </div>
 
+<!-- 搜索结果（候选点） -->
+<div id="search-results-card">
+  <div class="sr-header">
+    <h3>🔍 搜索结果 <span class="sr-count" id="sr-count"></span></h3>
+    <button id="sr-close" title="关闭">×</button>
+  </div>
+  <div id="sr-list"></div>
+</div>
+
 <!-- 侧边面板 -->
 <div id="panel">
   <div id="panel-header">
@@ -457,6 +517,7 @@
   </div>
   <div id="search-box">
     <input id="search-input" type="text" placeholder="🔍 搜索地点，如：南昌滕王阁" autocomplete="off">
+    <button id="btn-search" title="搜索并在地图上显示多个候选点">搜索</button>
     <button id="btn-add-search" title="把搜索定位到的位置添加为标记点">➕ 标记此处</button>
   </div>
   <div id="mode-switch">
@@ -525,6 +586,10 @@ let currentPoi = null;         // 当前查看的 POI
 let poiTempMarker = null;      // 查看模式下的临时标记
 let suppressMapClickUntil = 0; // 点击底图热点后，短暂抑制 map click 以避免双重查询
 let poiQuerySeq = 0;           // 查询序号，丢弃过期回调
+let searchCandidates = [];     // 关键词搜索的候选 POI 列表
+let candidateMarkers = [];     // 候选点地图标记
+let activeCandidateId = null;  // 当前选中的候选点索引
+let poiCardSource = 'view';    // poi 详情卡来源：'view' 查看模式 / 'search' 搜索候选
 
 // ==================== DOM 引用 ====================
 const $map = document.getElementById('map');
@@ -703,23 +768,14 @@ function initSearch() {
     if (pos) locateTo(pos[0], pos[1], e.poi.name);
   });
 
-  // 回车关键词搜索
-  searchPlaceSearch = new AMap.PlaceSearch({ pageSize: 5, city: '全国' });
+  // 回车 / 点击「搜索」按钮：关键词搜索，展示多个候选点供选择
+  searchPlaceSearch = new AMap.PlaceSearch({ pageSize: 10, city: '全国' });
   $searchInput.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter') return;
     e.preventDefault();
-    const kw = $searchInput.value.trim();
-    if (!kw) return;
-    searchPlaceSearch.search(kw, (status, result) => {
-      if (status === 'complete' && result.poiList && result.poiList.pois && result.poiList.pois.length > 0) {
-        const poi = result.poiList.pois[0];
-        const pos = extractLngLat(poi.location);
-        if (pos) { locateTo(pos[0], pos[1], poi.name); showToast('已定位：' + poi.name); }
-      } else {
-        showToast('未找到相关地点');
-      }
-    });
+    performSearch();
   });
+  document.getElementById('btn-search').addEventListener('click', () => performSearch());
 
   // 「标记此处」按钮：把搜索定位到的位置变成正式标记点
   $btnAddSearch.addEventListener('click', () => {
@@ -758,6 +814,149 @@ function clearTemp() {
   $btnAddSearch.classList.remove('show');
 }
 
+// ==================== 关键词搜索：候选点 ====================
+function escHtml(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function performSearch() {
+  const kw = $searchInput.value.trim();
+  if (!kw) { showToast('请输入要搜索的地点'); return; }
+  clearTemp();
+  searchPlaceSearch.search(kw, (status, result) => {
+    if (status === 'complete' && result.poiList && result.poiList.pois && result.poiList.pois.length > 0) {
+      showSearchResults(result.poiList.pois);
+    } else {
+      showToast('未找到相关地点');
+    }
+  });
+}
+
+function showSearchResults(pois) {
+  clearSearchCandidates();
+  searchCandidates = pois.slice(0, 10);
+
+  searchCandidates.forEach((poi, i) => {
+    const mk = createCandidateMarker(poi, i);
+    if (mk) { mk.setMap(map); candidateMarkers.push(mk); }
+  });
+
+  const positions = searchCandidates
+    .map(p => extractLngLat(p.location))
+    .filter(Boolean)
+    .map(loc => new AMap.LngLat(loc[0], loc[1]));
+  if (positions.length) {
+    map.setFitView(positions);
+  } else {
+    showToast('搜索结果缺少坐标信息');
+  }
+
+  renderSearchResults();
+  document.getElementById('search-results-card').style.display = 'flex';
+  showToast(`找到 ${searchCandidates.length} 个候选地点，点选加入标记`);
+}
+
+function createCandidateMarker(poi, index) {
+  const loc = extractLngLat(poi.location);
+  if (!loc) return null;
+  const el = document.createElement('div');
+  el.className = 'candidate-marker';
+  el.textContent = index + 1;
+  const marker = new AMap.Marker({
+    position: new AMap.LngLat(loc[0], loc[1]),
+    content: el,
+    offset: new AMap.Pixel(-14, -14),
+    zIndex: 200 + index,
+    title: (poi.name || '候选点') + '（点击选择）',
+  });
+  marker.on('click', (e) => {
+    if (e.originalEvent && e.originalEvent.stopPropagation) e.originalEvent.stopPropagation();
+    selectCandidate(index);
+  });
+  return marker;
+}
+
+function selectCandidate(index) {
+  const poi = searchCandidates[index];
+  if (!poi) return;
+  activeCandidateId = index;
+  highlightCandidate(index);
+  const loc = extractLngLat(poi.location);
+  if (loc) map.setZoomAndCenter(16, loc);
+  showPoiCard(poi, 'search');
+  renderSearchResults();
+}
+
+function highlightCandidate(index) {
+  candidateMarkers.forEach((mk, i) => {
+    if (!mk) return;
+    const el = mk.getContent && mk.getContent();
+    if (!el) return;
+    if (i === index) {
+      el.style.transform = 'scale(1.35)';
+      el.style.boxShadow = '0 0 0 3px rgba(250,140,22,0.6), 0 2px 8px rgba(0,0,0,0.4)';
+      el.style.zIndex = '999';
+    } else {
+      el.style.transform = 'scale(1)';
+      el.style.boxShadow = '0 2px 8px rgba(0,0,0,0.35)';
+      el.style.zIndex = 'auto';
+    }
+  });
+}
+
+function addCandidateAsMarker(index) {
+  const poi = searchCandidates[index];
+  if (!poi) return;
+  const loc = extractLngLat(poi.location);
+  if (!loc) { showToast('该地点缺少坐标，无法添加'); return; }
+  addMarker(loc[0], loc[1], { name: poi.name || '', address: poi.address || '' });
+  clearSearchCandidates();
+  hidePoiCard();
+  showToast('✅ 已添加标记点：' + (poi.name || ''));
+}
+
+function clearSearchCandidates() {
+  candidateMarkers.forEach(mk => { if (mk) mk.setMap(null); });
+  candidateMarkers = [];
+  searchCandidates = [];
+  activeCandidateId = null;
+  const card = document.getElementById('search-results-card');
+  if (card) card.style.display = 'none';
+  const list = document.getElementById('sr-list');
+  if (list) list.innerHTML = '';
+}
+
+function renderSearchResults() {
+  const listEl = document.getElementById('sr-list');
+  const countEl = document.getElementById('sr-count');
+  listEl.innerHTML = '';
+  if (countEl) countEl.textContent = searchCandidates.length ? `(${searchCandidates.length})` : '';
+
+  searchCandidates.forEach((poi, i) => {
+    const name = poi.name || '未知地点';
+    const addr = poi.address || poi.adname || '';
+    const item = document.createElement('div');
+    item.className = 'candidate-item' + (i === activeCandidateId ? ' active' : '');
+    item.innerHTML = `
+      <div class="candidate-num">${i + 1}</div>
+      <div class="candidate-info">
+        <div class="candidate-name">${escHtml(name)}</div>
+        ${addr ? `<div class="candidate-addr">${escHtml(addr)}</div>` : ''}
+      </div>
+      <button class="candidate-add" title="添加为标记点">＋</button>
+    `;
+    item.addEventListener('click', (e) => {
+      if (e.target.closest('.candidate-add')) return;
+      selectCandidate(i);
+    });
+    item.querySelector('.candidate-add').addEventListener('click', (e) => {
+      e.stopPropagation();
+      addCandidateAsMarker(i);
+    });
+    listEl.appendChild(item);
+  });
+}
+
 // ==================== 地点详情 ====================
 function setMode(mode) {
   currentMode = mode;
@@ -765,6 +964,7 @@ function setMode(mode) {
   document.getElementById('mode-view').classList.toggle('active', mode === 'view');
   clearPoiTemp();
   hidePoiCard();
+  clearSearchCandidates();
   if (mode === 'marker') showToast('📍 标记模式：点击地图添加标记点');
   else showToast('🔍 查看模式：点击地图查询地点详情');
 }
@@ -824,13 +1024,18 @@ function setPoiRow(id, icon, value) {
   }
 }
 
-function showPoiCard(poi) {
+function showPoiCard(poi, source = 'view') {
   currentPoi = poi;
+  poiCardSource = source;
   document.getElementById('poi-name').textContent = poi.name || '未知地点';
   setPoiRow('poi-addr', '📍', poi.address || '');
   setPoiRow('poi-tel', '📞', poi.tel || '');
   setPoiRow('poi-type', '🏷', poi.type || '');
-  setPoiRow('poi-dist', '📏', poi.distance != null ? '距点击位置 ' + formatDistance(poi.distance) : '');
+  if (source === 'search') {
+    setPoiRow('poi-dist', '📏', poi.distance != null ? '距离约 ' + formatDistance(poi.distance) : '');
+  } else {
+    setPoiRow('poi-dist', '📏', poi.distance != null ? '距点击位置 ' + formatDistance(poi.distance) : '');
+  }
   document.getElementById('poi-card').style.display = 'block';
 }
 
@@ -1574,7 +1779,15 @@ document.getElementById('poi-add-marker').addEventListener('click', () => {
   if (loc) addMarker(loc[0], loc[1], { name: currentPoi.name || '', address: currentPoi.address || '' });
   hidePoiCard();
   clearPoiTemp();
+  if (poiCardSource === 'search') clearSearchCandidates();
   showToast('✅ 已添加标记点');
+});
+
+// 搜索结果面板关闭
+document.getElementById('sr-close').addEventListener('click', () => {
+  clearSearchCandidates();
+  hidePoiCard();
+  clearPoiTemp();
 });
 
 // ==================== 键盘快捷键 ====================
@@ -1626,6 +1839,20 @@ bootstrap();
     display: flex !important; align-items: center !important; justify-content: center !important;
     font-size: 13px !important; font-weight: 700 !important;
     box-shadow: 0 2px 8px rgba(0,0,0,0.3) !important;
+    cursor: pointer !important;
+    border: 2px solid #fff !important;
+    transition: transform .15s, box-shadow .15s !important;
+    font-family: -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif !important;
+    user-select: none !important;
+  }
+  .candidate-marker {
+    width: 28px !important; height: 28px !important;
+    border-radius: 50% !important;
+    background: #fa8c16 !important;
+    color: #fff !important;
+    display: flex !important; align-items: center !important; justify-content: center !important;
+    font-size: 13px !important; font-weight: 700 !important;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.35) !important;
     cursor: pointer !important;
     border: 2px solid #fff !important;
     transition: transform .15s, box-shadow .15s !important;
